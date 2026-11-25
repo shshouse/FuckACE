@@ -76,7 +76,6 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [darkMode, setDarkMode] = useState(() => storage.getChoices().darkMode ?? true);
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
-  const logContainerRef = useRef<HTMLDivElement>(null);
   const [performance, setPerformance] = useState<ProcessPerformance[]>([]);
   const [perfHistory, setPerfHistory] = useState<PerfDataPoint[]>([]);
   const [enableCpuAffinity, setEnableCpuAffinity] = useState(true);
@@ -148,7 +147,7 @@ function App() {
 
   const executeProcessRestriction = useCallback(async () => {
     try {
-      addLog('进程限制开始b（￣▽￣）d　');
+      addLog('进程优化开始b（￣▽￣）d　');
       setLoading(true);
 
       const result = await restrictProcesses({
@@ -189,7 +188,7 @@ function App() {
     ].filter(Boolean).join('+') || '标准模式';
 
     setIsMonitoring(true);
-    addLog(`执行进程限制 (${enabledModes})`);
+    addLog(`执行进程优化 (${enabledModes})`);
 
     try {
       await executeProcessRestriction();
@@ -351,19 +350,6 @@ function App() {
   }, [addLog, perfHistory, systemInfo]);
 
   useEffect(() => {
-    const container = logContainerRef.current;
-    if (!container) {
-      return;
-    }
-
-    // 用户上翻查看历史时不要被新日志拽回底部
-    const distanceToBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-    if (distanceToBottom < 24) {
-      container.scrollTop = container.scrollHeight;
-    }
-  }, [logs]);
-
-  useEffect(() => {
     addLog('FuckACE已启动，开始法克ACE');
     void fetchSystemInfo();
     void checkAutoStart();
@@ -466,7 +452,7 @@ function App() {
 
     if (hasNewProcess && currentPids.size > 0) {
       setHasAutoRestricted(true);
-      addLog('检测到ACE进程，自动执行主动限制...');
+      addLog('检测到ACE进程，自动执行主动优化...');
       void executeProcessRestriction();
     }
   }, [
@@ -566,7 +552,7 @@ function App() {
     const foundTargets = targets.filter(([found]) => found);
     const allRestricted = foundTargets.length > 0 && foundTargets.every(([, restricted]) => restricted);
 
-    return allRestricted ? 'ACE: 运行中 · 已限制' : 'ACE: 运行中 · 未限制';
+    return allRestricted ? 'ACE: 运行中 · 已优化' : 'ACE: 运行中 · 未优化';
   }, [performance, processStatus]);
 
   useEffect(() => {
@@ -704,7 +690,7 @@ function App() {
             />
           </Box>
 
-          <LogPanel logs={logs} containerRef={logContainerRef} />
+          <LogPanel logs={logs} />
         </Box>
 
         {/* 公告对话框 */}

@@ -89,7 +89,7 @@ function resolveProcessStatus(found: boolean, restricted: boolean) {
   }
 
   if (restricted) {
-    return { color: 'warning.main', label: '已限制' };
+    return { color: 'warning.main', label: '已优化' };
   }
 
   return { color: 'success.main', label: '运行中' };
@@ -177,13 +177,13 @@ export function RestrictionControlCard({
       sx={{ p: 1.5, flex: 1.7, minWidth: 0, maxWidth: '100%', display: 'flex', flexDirection: 'column' }}
     >
       <Typography variant="subtitle1" gutterBottom sx={{ mb: 0.5, fontWeight: 600 }}>
-        主动限制(开游戏后使用)
+        主动优化(开游戏后使用)
       </Typography>
 
       <Box sx={{ display: 'flex', gap: 1.5, flex: 1, minHeight: 0 }}>
         <Box sx={{ flex: 1.15, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           <Typography variant="caption" color="text.secondary" sx={{ mb: 0.3 }}>
-            限制项
+            优化项
           </Typography>
           <Box display="grid" gridTemplateColumns="1fr 1fr" gap={0.5}>
             {settingItems.map((item) => (
@@ -225,7 +225,7 @@ export function RestrictionControlCard({
                 sx={{ m: 0 }}
               />
             </Tooltip>
-            <Tooltip title="检测到游戏ACE进程时，自动执行一次主动限制" placement="bottom" arrow>
+            <Tooltip title="检测到游戏ACE进程时，自动执行一次主动优化" placement="bottom" arrow>
               <FormControlLabel
                 control={
                   <Switch
@@ -236,7 +236,7 @@ export function RestrictionControlCard({
                     size="small"
                   />
                 }
-                label={<Typography variant="caption">自动限制（新）</Typography>}
+                label={<Typography variant="caption">自动优化（新）</Typography>}
                 sx={{ m: 0 }}
               />
             </Tooltip>
@@ -245,7 +245,7 @@ export function RestrictionControlCard({
           <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', mt: 0.5 }}>
             {!isAdmin && (
               <Typography variant="caption" color="text.secondary" sx={{ mb: 0.4, lineHeight: 1.3 }}>
-                需要以管理员身份运行才能执行限制
+                需要以管理员身份运行才能执行优化
               </Typography>
             )}
             <Button
@@ -257,7 +257,7 @@ export function RestrictionControlCard({
               size="small"
               fullWidth
             >
-              执行限制
+              执行优化
             </Button>
           </Box>
         </Box>

@@ -55,7 +55,7 @@ export function AppHeader({
               FuckACE v{appVersion}
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              小春正在持续监控并限制ACE占用
+              小春正在持续监控并优化ACE占用
             </Typography>
           </Box>
         </Box>

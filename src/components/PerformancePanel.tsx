@@ -26,7 +26,7 @@ const chartLegendItems: ReadonlyArray<{ name: string; color: string }> = [
 
 const chartSections: ChartSection[] = [
   {
-    title: 'CPU（占整机 %）',
+    title: 'CPU（%）',
     unit: '%',
     tooltipFormatter: (value: unknown) => `${value}%`,
     lines: [

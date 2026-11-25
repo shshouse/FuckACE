@@ -558,7 +558,7 @@ fn restrict_target_processes(
     let mut message = String::new();
 
     if !enable_debug_privilege() {
-        message.push_str("警告: SeDebugPrivilege 提权失败，系统级进程可能无法限制\n");
+        message.push_str("警告: SeDebugPrivilege 提权失败，系统级进程可能无法优化\n");
     }
 
     let mode_parts: Vec<&str> = vec![
@@ -597,7 +597,7 @@ fn restrict_target_processes(
     } else {
         mode_parts.join("+")
     };
-    message.push_str(&format!("限制模式: {}\n", mode_str));
+    message.push_str(&format!("优化模式: {}\n", mode_str));
 
     if is_custom {
         let core_list = target_cores
@@ -626,7 +626,7 @@ fn restrict_target_processes(
                     restricted[*idx] = true;
                     message.push_str(&format!("{} (PID: {}) [{}]\n", display_name, pid, details_str));
                 } else {
-                    message.push_str(&format!("{} (PID: {}) 所有限制均失败 [{}]\n", display_name, pid, details_str));
+                    message.push_str(&format!("{} (PID: {}) 所有优化均失败 [{}]\n", display_name, pid, details_str));
                 }
             }
         }
@@ -1139,10 +1139,10 @@ struct TrayMenuState {
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "ACE: 未运行", false, None::<&str>)?;
-    let restrict_now = MenuItem::with_id(app, "restrict-now", "立即限制 ACE", true, None::<&str>)?;
+    let restrict_now = MenuItem::with_id(app, "restrict-now", "立即优化 ACE", true, None::<&str>)?;
     let clean_now = MenuItem::with_id(app, "clean-now", "立即清理内存", true, None::<&str>)?;
     let auto_restrict =
-        CheckMenuItem::with_id(app, "toggle-autorestrict", "自动限制", true, false, None::<&str>)?;
+        CheckMenuItem::with_id(app, "toggle-autorestrict", "自动优化", true, false, None::<&str>)?;
     let autostart =
         CheckMenuItem::with_id(app, "toggle-autostart", "开机自启", true, false, None::<&str>)?;
     let show = MenuItem::with_id(app, "show", "显示窗口", true, None::<&str>)?;
@@ -1226,7 +1226,7 @@ fn sync_tray_state(
     state
         .auto_restrict_item
         .set_checked(auto_restrict)
-        .map_err(|e| format!("更新自动限制开关失败: {e}"))?;
+        .map_err(|e| format!("更新自动优化开关失败: {e}"))?;
     state
         .autostart_item
         .set_checked(autostart)
@@ -2247,13 +2247,13 @@ async fn get_ace_report() -> AceReport {
             items.push(ace_item(
                 "warn",
                 "当前没有 ACE 进程",
-                "只能看到服务/驱动。部分游戏把 ACE 合入游戏主程序或以驱动形式接入，此时按进程名识别和限制的方式不适用。",
+                "只能看到服务/驱动。部分游戏把 ACE 合入游戏主程序或以驱动形式接入，此时按进程名识别和优化的方式不适用。",
             ));
         } else {
             items.push(ace_item(
                 "info",
                 &format!("检测到 {} 个 ACE 进程", processes.len()),
-                "进程存在，主动限制可用。",
+                "进程存在，主动优化可用。",
             ));
         }
 
