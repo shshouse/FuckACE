@@ -1,6 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   AceReport,
+  GpuAdapter,
+  ShaderCacheInfo,
+  ShaderCleanResult,
   MemoryCleanResult,
   MemoryCleanStatus,
   PerfDataPoint,
@@ -306,4 +309,24 @@ export function buildPerformancePoint(
 
 export async function getAceReport(): Promise<AceReport> {
   return invoke<AceReport>('get_ace_report');
+}
+
+export async function listGpuAdapters(): Promise<GpuAdapter[]> {
+  return invoke<GpuAdapter[]>('list_gpu_adapters');
+}
+
+export async function applyGpuSpoof(registryPath: string, targetName: string): Promise<string> {
+  return invoke<string>('apply_gpu_spoof', { registryPath, targetName });
+}
+
+export async function restoreGpuNames(): Promise<string> {
+  return invoke<string>('restore_gpu_names');
+}
+
+export async function getShaderCacheInfo(): Promise<ShaderCacheInfo> {
+  return invoke<ShaderCacheInfo>('get_shader_cache_info');
+}
+
+export async function cleanShaderCaches(): Promise<ShaderCleanResult> {
+  return invoke<ShaderCleanResult>('clean_shader_caches');
 }

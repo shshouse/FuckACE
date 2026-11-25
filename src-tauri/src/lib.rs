@@ -2291,6 +2291,309 @@ async fn get_ace_report() -> AceReport {
 }
 
 
+// ===== 显卡型号伪装（只改 DeviceDesc，不动 HardwareID） =====
+
+const ENUM_PCI: &str = r"SYSTEM\CurrentControlSet\Enum\PCI";
+const DISPLAY_CLASS_GUID: &str = "{4d36e968-e325-11ce-bfc1-08002be10318}";
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct GpuBackup {
+    registry_path: String,
+    original_device_desc: String,
+    spoofed_device_desc: String,
+    timestamp: String,
+}
+
+#[derive(Debug, Serialize)]
+struct GpuAdapter {
+    registry_path: String,
+    instance_id: String,
+    name: String,
+    raw_device_desc: String,
+    spoofed: bool,
+}
+
+fn gpu_backup_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|base| {
+        PathBuf::from(base)
+            .join("FuckACE")
+            .join("gpu-backups.json")
+    })
+}
+
+fn load_gpu_backups() -> Vec<GpuBackup> {
+    let Some(path) = gpu_backup_path() else {
+        return Vec::new();
+    };
+
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<GpuBackup>>(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_gpu_backups(backups: &[GpuBackup]) -> Result<(), String> {
+    let path = gpu_backup_path().ok_or("无法定位 LOCALAPPDATA")?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建备份目录失败: {}", e))?;
+    }
+
+    let text = serde_json::to_string_pretty(backups).map_err(|e| format!("序列化备份失败: {}", e))?;
+    std::fs::write(path, text).map_err(|e| format!("写入备份失败: {}", e))
+}
+
+/// DeviceDesc 可能是 "@nvlddmkm.inf,%nvidia_dev.2684%;NVIDIA GeForce RTX 4090" 这种格式
+fn parse_display_name(raw: &str) -> String {
+    let name = raw.rsplit(';').next().unwrap_or(raw).trim();
+    name.trim_start_matches('@').to_string()
+}
+
+#[tauri::command]
+fn list_gpu_adapters() -> Result<Vec<GpuAdapter>, String> {
+    let pci = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(ENUM_PCI)
+        .map_err(|e| format!("打开 PCI 枚举失败: {}", e))?;
+
+    let backups = load_gpu_backups();
+    let mut adapters = Vec::new();
+
+    for device in pci.enum_keys().flatten() {
+        let Ok(device_key) = pci.open_subkey(&device) else {
+            continue;
+        };
+
+        let device_guid: String = device_key.get_value("ClassGUID").unwrap_or_default();
+
+        for instance in device_key.enum_keys().flatten() {
+            let Ok(instance_key) = device_key.open_subkey(&instance) else {
+                continue;
+            };
+
+            // ClassGUID 通常只写在实例键上，设备键为空
+            let guid: String = instance_key
+                .get_value("ClassGUID")
+                .unwrap_or_else(|_| device_guid.clone());
+
+            if !guid.is_empty() && !guid.eq_ignore_ascii_case(DISPLAY_CLASS_GUID) {
+                continue;
+            }
+
+            let raw: String = instance_key.get_value("DeviceDesc").unwrap_or_default();
+            if raw.is_empty() {
+                continue;
+            }
+
+            let name = parse_display_name(&raw);
+            let lowered = name.to_lowercase();
+            if !["nvidia", "amd", "radeon", "intel", "arc"]
+                .iter()
+                .any(|keyword| lowered.contains(keyword))
+            {
+                continue;
+            }
+
+            let registry_path = format!(r"{}\{}\{}", ENUM_PCI, device, instance);
+            let instance_id = format!(r"PCI\{}\{}", device, instance);
+            let spoofed = backups
+                .iter()
+                .any(|backup| backup.registry_path == registry_path && backup.spoofed_device_desc == raw);
+
+            adapters.push(GpuAdapter {
+                registry_path,
+                instance_id,
+                name,
+                raw_device_desc: raw,
+                spoofed,
+            });
+        }
+    }
+
+    Ok(adapters)
+}
+
+#[tauri::command]
+fn apply_gpu_spoof(registry_path: String, target_name: String) -> Result<String, String> {
+    if !is_elevated() {
+        return Err("需要管理员权限才能修改显卡信息".to_string());
+    }
+
+    let target_name = target_name.trim().to_string();
+    if target_name.is_empty() || target_name.len() > 64 {
+        return Err("型号名称不合法".to_string());
+    }
+
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let key = hklm
+        .open_subkey_with_flags(&registry_path, KEY_READ | KEY_WRITE)
+        .map_err(|e| format!("无法打开显卡注册表项（请确认以管理员身份运行）: {}", e))?;
+
+    let original: String = key
+        .get_value("DeviceDesc")
+        .map_err(|e| format!("读取原始型号失败: {}", e))?;
+
+    let mut backups = load_gpu_backups();
+    // 只在首次修改前记录原始值，避免把伪装后的名字当成原始值
+    if !backups.iter().any(|backup| backup.registry_path == registry_path) {
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs().to_string())
+            .unwrap_or_default();
+
+        backups.push(GpuBackup {
+            registry_path: registry_path.clone(),
+            original_device_desc: original.clone(),
+            spoofed_device_desc: target_name.clone(),
+            timestamp,
+        });
+        save_gpu_backups(&backups)?;
+    }
+
+    key.set_value("DeviceDesc", &target_name)
+        .map_err(|e| format!("写入型号失败: {}", e))?;
+
+    Ok(format!("已改为 {}，重启后生效", target_name))
+}
+
+#[tauri::command]
+fn restore_gpu_names() -> Result<String, String> {
+    if !is_elevated() {
+        return Err("需要管理员权限才能修改显卡信息".to_string());
+    }
+
+    let backups = load_gpu_backups();
+    if backups.is_empty() {
+        return Err("没有可恢复的备份记录".to_string());
+    }
+
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut restored = Vec::new();
+
+    for backup in &backups {
+        let key = match hklm.open_subkey_with_flags(&backup.registry_path, KEY_READ | KEY_WRITE) {
+            Ok(key) => key,
+            Err(_) => continue,
+        };
+
+        if key.set_value("DeviceDesc", &backup.original_device_desc).is_ok() {
+            restored.push(parse_display_name(&backup.original_device_desc));
+        }
+    }
+
+    if restored.is_empty() {
+        return Err("恢复失败，注册表项可能已被系统改写".to_string());
+    }
+
+    save_gpu_backups(&[])?;
+    Ok(format!("已恢复为 {}，重启后生效", restored.join("、")))
+}
+
+// ===== 着色器缓存清理（可选步骤） =====
+
+#[derive(Debug, Serialize)]
+struct ShaderCacheItem {
+    label: String,
+    path: String,
+    bytes: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct ShaderCacheInfo {
+    total_bytes: u64,
+    items: Vec<ShaderCacheItem>,
+}
+
+#[derive(Debug, Serialize)]
+struct ShaderCleanResult {
+    freed_bytes: u64,
+    removed_count: usize,
+    skipped_count: usize,
+}
+
+fn shader_cache_targets() -> Vec<(&'static str, PathBuf)> {
+    let mut targets = Vec::new();
+
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let base = PathBuf::from(local);
+        let candidates = [
+            ("DirectX 着色器缓存", "D3DSCache"),
+            ("NVIDIA DXCache", "NVIDIA\\DXCache"),
+            ("NVIDIA GLCache", "NVIDIA\\GLCache"),
+            ("AMD DxCache", "AMD\\DxCache"),
+            ("AMD DxcCache", "AMD\\DxcCache"),
+            ("Intel 着色器缓存", "Intel\\ShaderCache"),
+        ];
+
+        for (label, relative) in candidates {
+            let path = base.join(relative);
+            if path.is_dir() {
+                targets.push((label, path));
+            }
+        }
+    }
+
+    targets
+}
+
+#[tauri::command]
+async fn get_shader_cache_info() -> ShaderCacheInfo {
+    let mut items = Vec::new();
+
+    for (label, path) in shader_cache_targets() {
+        let bytes = path_size(&path);
+        if bytes == 0 {
+            continue;
+        }
+
+        items.push(ShaderCacheItem {
+            label: label.to_string(),
+            path: path.to_string_lossy().to_string(),
+            bytes,
+        });
+    }
+
+    items.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    let total_bytes = items.iter().map(|item| item.bytes).sum();
+
+    ShaderCacheInfo { total_bytes, items }
+}
+
+#[tauri::command]
+async fn clean_shader_caches() -> ShaderCleanResult {
+    let mut freed_bytes = 0u64;
+    let mut removed_count = 0usize;
+    let mut skipped_count = 0usize;
+
+    for (_, path) in shader_cache_targets() {
+        let Ok(entries) = std::fs::read_dir(&path) else {
+            continue;
+        };
+
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            let size = path_size(&entry_path);
+            let result = if entry_path.is_dir() {
+                std::fs::remove_dir_all(&entry_path)
+            } else {
+                std::fs::remove_file(&entry_path)
+            };
+
+            match result {
+                Ok(_) => {
+                    freed_bytes += size;
+                    removed_count += 1;
+                }
+                Err(_) => skipped_count += 1,
+            }
+        }
+    }
+
+    ShaderCleanResult {
+        freed_bytes,
+        removed_count,
+        skipped_count,
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -2353,6 +2656,11 @@ pub fn run() {
             clean_memory_and_temp,
             sync_tray_state,
             get_ace_report,
+            list_gpu_adapters,
+            apply_gpu_spoof,
+            restore_gpu_names,
+            get_shader_cache_info,
+            clean_shader_caches,
 
         ])
         .run(tauri::generate_context!())

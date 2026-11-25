@@ -10,6 +10,7 @@ import {
   DarkMode as DarkModeIcon,
   GitHub as GitHubIcon,
   LightMode as LightModeIcon,
+  Monitor as MonitorIcon,
   Notifications as NotificationsIcon,
   SystemUpdate as UpdateIcon,
   VideoLibrary as VideoLibraryIcon,
@@ -22,6 +23,7 @@ interface AppHeaderProps {
   darkMode: boolean;
   onOpenAnnouncements: () => void;
   onOpenUpdates: () => void;
+  onOpenGpuSpoof: () => void;
   onOpenBilibiliHome: () => void | Promise<void>;
   onOpenRepository: () => void | Promise<void>;
   onToggleTheme: () => void;
@@ -34,6 +36,7 @@ export function AppHeader({
   darkMode,
   onOpenAnnouncements,
   onOpenUpdates,
+  onOpenGpuSpoof,
   onOpenBilibiliHome,
   onOpenRepository,
   onToggleTheme,
@@ -80,6 +83,16 @@ export function AppHeader({
               更新
             </Button>
           </Badge>
+          <Button
+            variant="outlined"
+            startIcon={<MonitorIcon />}
+            onClick={onOpenGpuSpoof}
+            sx={{ minWidth: 'auto', px: 0.8 }}
+            size="small"
+            color="info"
+          >
+            显卡
+          </Button>
           <Button
             variant="outlined"
             startIcon={<VideoLibraryIcon />}

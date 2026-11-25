@@ -97,3 +97,28 @@ export interface AceReport {
   installations: AceInstallation[];
   items: AceReportItem[];
 }
+
+export interface GpuAdapter {
+  registry_path: string;
+  instance_id: string;
+  name: string;
+  raw_device_desc: string;
+  spoofed: boolean;
+}
+
+export interface ShaderCacheItem {
+  label: string;
+  path: string;
+  bytes: number;
+}
+
+export interface ShaderCacheInfo {
+  total_bytes: number;
+  items: ShaderCacheItem[];
+}
+
+export interface ShaderCleanResult {
+  freed_bytes: number;
+  removed_count: number;
+  skipped_count: number;
+}

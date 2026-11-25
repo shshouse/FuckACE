@@ -14,6 +14,7 @@ import { RestrictionControlCard } from './components/RestrictionControlCard';
 import { SystemInfoCard } from './components/SystemInfoCard';
 import { AnnouncementsDialog } from './components/dialogs/AnnouncementsDialog';
 import { AceInspectionDialog } from './components/dialogs/AceInspectionDialog';
+import { GpuSpoofDialog } from './components/dialogs/GpuSpoofDialog';
 import { RiskSettingDialog } from './components/dialogs/RiskSettingDialog';
 import { UpdateDialog } from './components/dialogs/UpdateDialog';
 import { APP_VERSION } from './constants';
@@ -90,6 +91,7 @@ function App() {
   const [showUpdateDialog, setShowUpdateDialog] = useState(false);
   const [showAffinityDialog, setShowAffinityDialog] = useState(false);
   const [showAceInspection, setShowAceInspection] = useState(false);
+  const [showGpuSpoof, setShowGpuSpoof] = useState(false);
   const [pendingRiskSetting, setPendingRiskSetting] = useState<RestrictionSettingKey | null>(null);
   const [affinityCores, setAffinityCores] = useState<number[]>([]);
   const [exportingReport, setExportingReport] = useState(false);
@@ -642,6 +644,7 @@ function App() {
           darkMode={darkMode}
           onOpenAnnouncements={openAnnouncements}
           onOpenUpdates={() => setShowUpdateDialog(true)}
+          onOpenGpuSpoof={() => setShowGpuSpoof(true)}
           onOpenBilibiliHome={() => {
             void openExternalLink('https://space.bilibili.com/309820452');
           }}
@@ -741,6 +744,12 @@ function App() {
         <AceInspectionDialog
           open={showAceInspection}
           onClose={() => setShowAceInspection(false)}
+        />
+
+        <GpuSpoofDialog
+          open={showGpuSpoof}
+          onClose={() => setShowGpuSpoof(false)}
+          isAdmin={isAdmin}
         />
 
         <FetchErrorSnackbar open={fetchError} />
