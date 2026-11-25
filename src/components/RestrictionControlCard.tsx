@@ -1,4 +1,9 @@
-import { PlayArrow as StartIcon, Tune as TuneIcon } from '@mui/icons-material';
+import {
+  Monitor as MonitorIcon,
+  PlayArrow as StartIcon,
+  Troubleshoot as TroubleshootIcon,
+  Tune as TuneIcon,
+} from '@mui/icons-material';
 import {
   Box,
   Button,
@@ -45,6 +50,7 @@ interface RestrictionControlCardProps {
   onToggleAutoStartup: () => void;
   onOpenAffinitySettings: () => void;
   onOpenAceInspection: () => void;
+  onOpenGpuSpoof: () => void;
   onExecute: () => void;
 }
 
@@ -148,6 +154,7 @@ export function RestrictionControlCard({
   onToggleAutoStartup,
   onOpenAffinitySettings,
   onOpenAceInspection,
+  onOpenGpuSpoof,
   onExecute,
 }: RestrictionControlCardProps) {
   const renderSettingLabel = (item: SettingItem) => {
@@ -265,41 +272,6 @@ export function RestrictionControlCard({
         <Divider orientation="vertical" flexItem />
 
         <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          <Box display="flex" flexDirection="column" gap={0.6}>
-            <Box display="flex" justifyContent="space-between" alignItems="center">
-              <Typography variant="body2">目标核心:</Typography>
-              <Chip
-                label={targetCores.length > 0 ? `核心 ${formatCores(targetCores)}` : '检测中...'}
-                color="info"
-                variant="outlined"
-                size="small"
-              />
-            </Box>
-            <Box display="flex" justifyContent="space-between" alignItems="center">
-              <Typography variant="body2" sx={{ whiteSpace: 'nowrap' }}>
-                目标进程:
-              </Typography>
-              <Chip
-                label={gameProcesses.length > 0 ? gameProcesses.join(', ') : '未启动'}
-                color={gameProcesses.length > 0 ? 'success' : 'default'}
-                size="small"
-                sx={{ maxWidth: '65%' }}
-              />
-            </Box>
-            <Box display="flex" justifyContent="flex-end">
-              <Button
-                size="small"
-                variant="text"
-                onClick={onOpenAceInspection}
-                sx={{ fontSize: '0.68rem', py: 0, minWidth: 'auto' }}
-              >
-                ACE 体检
-              </Button>
-            </Box>
-          </Box>
-
-          <Divider sx={{ my: 0.6 }} />
-
           <Box
             display="grid"
             gridTemplateColumns="1fr 1fr"
@@ -314,6 +286,96 @@ export function RestrictionControlCard({
                 processStatus={processStatus}
               />
             ))}
+          </Box>
+
+          <Divider sx={{ my: 0.6 }} />
+
+          <Box display="flex" flexDirection="column" gap={0.5}>
+            <Box display="grid" gridTemplateColumns="1fr 1fr" gap={0.5}>
+              <Box
+                sx={{
+                  bgcolor: 'background.default',
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  borderRadius: 1,
+                  px: 0.75,
+                  py: 0.5,
+                  minWidth: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 0.3,
+                }}
+              >
+                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.2 }}>
+                  目标核心
+                </Typography>
+                <Chip
+                  label={targetCores.length > 0 ? `核心 ${formatCores(targetCores)}` : '检测中...'}
+                  color="info"
+                  variant="outlined"
+                  size="small"
+                  sx={{ maxWidth: '100%', alignSelf: 'flex-start' }}
+                />
+              </Box>
+              <Box
+                sx={{
+                  bgcolor: 'background.default',
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  borderRadius: 1,
+                  px: 0.75,
+                  py: 0.5,
+                  minWidth: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 0.3,
+                }}
+              >
+                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.2 }}>
+                  目标进程
+                </Typography>
+                <Chip
+                  label={gameProcesses.length > 0 ? gameProcesses.join(', ') : '未启动'}
+                  color={gameProcesses.length > 0 ? 'success' : 'default'}
+                  size="small"
+                  sx={{ maxWidth: '100%', alignSelf: 'flex-start' }}
+                />
+              </Box>
+            </Box>
+            <Box display="grid" gridTemplateColumns="1fr 1fr" gap={0.5}>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<MonitorIcon sx={{ fontSize: 15 }} />}
+                onClick={onOpenGpuSpoof}
+                sx={{
+                  py: 0.2,
+                  px: 0.5,
+                  fontSize: '0.75rem',
+                  minWidth: 0,
+                  whiteSpace: 'nowrap',
+                  '& .MuiButton-startIcon': { ml: 0, mr: 0.5 },
+                }}
+              >
+                显卡优化
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<TroubleshootIcon sx={{ fontSize: 15 }} />}
+                onClick={onOpenAceInspection}
+                sx={{
+                  py: 0.2,
+                  px: 0.5,
+                  fontSize: '0.75rem',
+                  minWidth: 0,
+                  whiteSpace: 'nowrap',
+                  '& .MuiButton-startIcon': { ml: 0, mr: 0.5 },
+                }}
+              >
+                ACE 体检
+              </Button>
+            </Box>
           </Box>
 
           {loading && <LinearProgress sx={{ mt: 0.5 }} />}

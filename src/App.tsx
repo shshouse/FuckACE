@@ -630,7 +630,6 @@ function App() {
           darkMode={darkMode}
           onOpenAnnouncements={openAnnouncements}
           onOpenUpdates={() => setShowUpdateDialog(true)}
-          onOpenGpuSpoof={() => setShowGpuSpoof(true)}
           onOpenBilibiliHome={() => {
             void openExternalLink('https://space.bilibili.com/309820452');
           }}
@@ -686,6 +685,7 @@ function App() {
               onToggleAutoStartup={toggleAutoStartup}
               onOpenAffinitySettings={() => setShowAffinityDialog(true)}
               onOpenAceInspection={() => setShowAceInspection(true)}
+              onOpenGpuSpoof={() => setShowGpuSpoof(true)}
               onExecute={executeOnce}
             />
           </Box>
