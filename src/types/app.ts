@@ -104,6 +104,7 @@ export interface GpuAdapter {
   name: string;
   raw_device_desc: string;
   spoofed: boolean;
+  original_name: string | null;
 }
 
 export interface ShaderCacheItem {

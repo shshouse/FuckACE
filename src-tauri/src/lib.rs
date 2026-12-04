@@ -2311,6 +2311,7 @@ struct GpuAdapter {
     name: String,
     raw_device_desc: String,
     spoofed: bool,
+    original_name: Option<String>,
 }
 
 fn gpu_backup_path() -> Option<PathBuf> {
@@ -2384,19 +2385,29 @@ fn list_gpu_adapters() -> Result<Vec<GpuAdapter>, String> {
             }
 
             let name = parse_display_name(&raw);
-            let lowered = name.to_lowercase();
-            if !["nvidia", "amd", "radeon", "intel", "arc"]
+            let registry_path = format!(r"{}\{}\{}", ENUM_PCI, device, instance);
+            let backup = backups
                 .iter()
-                .any(|keyword| lowered.contains(keyword))
+                .find(|backup| backup.registry_path == registry_path);
+
+            // 自定义伪装名可能不含厂商关键词；只要有备份记录就保留，
+            // 否则这张卡会从列表消失，界面上的"恢复原始型号"也会跟着没了
+            let lowered = name.to_lowercase();
+            if backup.is_none()
+                && !["nvidia", "amd", "radeon", "intel", "arc"]
+                    .iter()
+                    .any(|keyword| lowered.contains(keyword))
             {
                 continue;
             }
 
-            let registry_path = format!(r"{}\{}\{}", ENUM_PCI, device, instance);
             let instance_id = format!(r"PCI\{}\{}", device, instance);
-            let spoofed = backups
-                .iter()
-                .any(|backup| backup.registry_path == registry_path && backup.spoofed_device_desc == raw);
+            let spoofed = backup
+                .map(|backup| backup.spoofed_device_desc == raw)
+                .unwrap_or(false);
+            let original_name = backup.map(|backup| {
+                parse_display_name(&backup.original_device_desc)
+            });
 
             adapters.push(GpuAdapter {
                 registry_path,
@@ -2404,6 +2415,7 @@ fn list_gpu_adapters() -> Result<Vec<GpuAdapter>, String> {
                 name,
                 raw_device_desc: raw,
                 spoofed,
+                original_name,
             });
         }
     }
@@ -2432,26 +2444,32 @@ fn apply_gpu_spoof(registry_path: String, target_name: String) -> Result<String,
         .map_err(|e| format!("读取原始型号失败: {}", e))?;
 
     let mut backups = load_gpu_backups();
-    // 只在首次修改前记录原始值，避免把伪装后的名字当成原始值
-    if !backups.iter().any(|backup| backup.registry_path == registry_path) {
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs().to_string())
-            .unwrap_or_default();
 
-        backups.push(GpuBackup {
-            registry_path: registry_path.clone(),
-            original_device_desc: original.clone(),
-            spoofed_device_desc: target_name.clone(),
-            timestamp,
-        });
-        save_gpu_backups(&backups)?;
+    match backups.iter_mut().find(|backup| backup.registry_path == registry_path) {
+        // 已经改过一次：保留首次记录的原始值，只更新当前伪装成的名称，
+        // 否则改第二次后界面会认不出"已伪装"，恢复按钮就消失了
+        Some(existing) => existing.spoofed_device_desc = target_name.clone(),
+        None => {
+            let timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs().to_string())
+                .unwrap_or_default();
+
+            backups.push(GpuBackup {
+                registry_path: registry_path.clone(),
+                original_device_desc: original.clone(),
+                spoofed_device_desc: target_name.clone(),
+                timestamp,
+            });
+        }
     }
+
+    save_gpu_backups(&backups)?;
 
     key.set_value("DeviceDesc", &target_name)
         .map_err(|e| format!("写入型号失败: {}", e))?;
 
-    Ok(format!("已改为 {}，重启后生效", target_name))
+    Ok(format!("已改为 {}，开游戏前修改即可生效", target_name))
 }
 
 #[tauri::command]
@@ -2484,7 +2502,7 @@ fn restore_gpu_names() -> Result<String, String> {
     }
 
     save_gpu_backups(&[])?;
-    Ok(format!("已恢复为 {}，重启后生效", restored.join("、")))
+    Ok(format!("已恢复为 {}，开游戏前恢复即可生效", restored.join("、")))
 }
 
 // ===== 着色器缓存清理（可选步骤） =====
