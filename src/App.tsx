@@ -104,7 +104,14 @@ function App() {
   const prevCleanPidsRef = useRef<Set<number>>(new Set());
 
   const gameProcesses = performance.map((process) => process.name.replace(/\.exe$/i, ''));
-  const { announcements, latestVersion, hasUpdate, fetchError } = useInitialData(APP_VERSION);
+  const {
+    announcements,
+    latestVersion,
+    hasUpdate,
+    fetchError,
+    loading: checkingVersion,
+    refresh,
+  } = useInitialData(APP_VERSION);
 
   const latestAnnouncementStamp = announcements.reduce<string>(
     (latest, announcement) => (announcement.created_at > latest ? announcement.created_at : latest),
@@ -487,8 +494,10 @@ function App() {
 
     if (hasAutoRestricted) {
       addLog('ACE进程已关闭，显示窗口');
-      void getCurrentWindow().show();
-      void getCurrentWindow().setFocus();
+      const win = getCurrentWindow();
+      void win.unminimize().catch(() => {});
+      void win.show().catch(() => {});
+      void win.setFocus().catch(() => {});
     }
     setHasAutoRestricted(false);
   }, [addLog, hasAutoRestricted, performance]);
@@ -510,8 +519,10 @@ function App() {
     if (!hasUpdate) return;
     setShowUpdateDialog(true);
     // 自启动时窗口收在托盘，用户看不到弹窗：把窗口提到前台
-    void getCurrentWindow().show().catch(() => {});
-    void getCurrentWindow().setFocus().catch(() => {});
+    const win = getCurrentWindow();
+    void win.unminimize().catch(() => {});
+    void win.show().catch(() => {});
+    void win.setFocus().catch(() => {});
   }, [hasUpdate]);
 
   // 托盘右键菜单的动作转发：菜单由 Rust 侧持有，这里执行与前端的同一套逻辑
@@ -629,7 +640,10 @@ function App() {
           hasUpdate={hasUpdate}
           darkMode={darkMode}
           onOpenAnnouncements={openAnnouncements}
-          onOpenUpdates={() => setShowUpdateDialog(true)}
+          onOpenUpdates={() => {
+            void refresh();
+            setShowUpdateDialog(true);
+          }}
           onOpenBilibiliHome={() => {
             void openExternalLink('https://space.bilibili.com/309820452');
           }}
@@ -703,6 +717,8 @@ function App() {
         <UpdateDialog
           open={showUpdateDialog}
           hasUpdate={hasUpdate}
+          checking={checkingVersion}
+          fetchFailed={fetchError}
           latestVersion={latestVersion}
           onClose={() => setShowUpdateDialog(false)}
           onDownload={() => {

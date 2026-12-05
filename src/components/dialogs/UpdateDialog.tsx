@@ -3,10 +3,12 @@ import {
   Alert,
   Box,
   Button,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  Stack,
   Typography,
 } from '@mui/material';
 import type { AppVersion } from '../../services/api';
@@ -15,6 +17,8 @@ import { APP_VERSION } from '../../constants';
 interface UpdateDialogProps {
   open: boolean;
   hasUpdate: boolean;
+  checking: boolean;
+  fetchFailed: boolean;
   latestVersion: AppVersion | null;
   onClose: () => void;
   onDownload: () => void | Promise<void>;
@@ -23,6 +27,8 @@ interface UpdateDialogProps {
 export function UpdateDialog({
   open,
   hasUpdate,
+  checking,
+  fetchFailed,
   latestVersion,
   onClose,
   onDownload,
@@ -38,7 +44,16 @@ export function UpdateDialog({
         </Box>
       </DialogTitle>
       <DialogContent dividers>
-        {hasUpdate && latestVersion ? (
+        {checking && !hasUpdate ? (
+          <Stack direction="row" alignItems="center" spacing={1.5} sx={{ py: 1 }}>
+            <CircularProgress size={20} />
+            <Typography variant="body2" color="text.secondary">
+              正在检查更新…
+            </Typography>
+          </Stack>
+        ) : fetchFailed && !hasUpdate ? (
+          <Alert severity="error">检查更新失败，请稍后再试。</Alert>
+        ) : hasUpdate && latestVersion ? (
           <Box>
             <Alert severity={latestVersion.is_critical ? 'error' : 'info'} sx={{ mb: 2 }}>
               <Typography variant="subtitle1" fontWeight="bold">

@@ -29,6 +29,7 @@ const API_URL = import.meta.env.VITE_API_URL || '';
 const API_KEY = import.meta.env.VITE_API_KEY || '';
 const isConfigured = Boolean(API_URL && API_KEY);
 const FETCH_RETRY_INTERVAL_MS = 60 * 1000;
+const FETCH_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
 
 async function query<T>(table: string, params: Record<string, string> = {}): Promise<T | null> {
     if (!isConfigured) return null;
@@ -71,6 +72,7 @@ export const useInitialData = (currentVersion: string) => {
     const [fetchError, setFetchError] = useState(false);
     const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const fetchInitialDataRef = useRef<() => Promise<void>>(async () => {});
+    const fetchInFlightRef = useRef(false);
 
     const fetchInitialData = useCallback(async () => {
         if (!isConfigured) {
@@ -78,17 +80,24 @@ export const useInitialData = (currentVersion: string) => {
             return;
         }
 
-        // 新的获取开始时清掉待执行的重试，避免手动刷新与定时重试叠加
+        // 防止定时刷新和手动刷新同时发请求，导致多个定时器叠加
+        if (fetchInFlightRef.current) {
+            return;
+        }
+        fetchInFlightRef.current = true;
+
+        // 新的获取开始时清掉待执行的定时器，避免手动刷新与定时任务叠加
         if (retryTimerRef.current) {
             clearTimeout(retryTimerRef.current);
             retryTimerRef.current = null;
         }
 
-        // 失败后每分钟重试一次，直到成功获取
-        const scheduleRetry = () => {
+        // 失败时每分钟重试；成功后也每 30 分钟复查一次，
+        // 否则常驻托盘的版本要等到下次重启才能发现新版本
+        const scheduleNextFetch = (delayMs: number) => {
             retryTimerRef.current = setTimeout(() => {
                 void fetchInitialDataRef.current();
-            }, FETCH_RETRY_INTERVAL_MS);
+            }, delayMs);
         };
 
         try {
@@ -111,7 +120,7 @@ export const useInitialData = (currentVersion: string) => {
             // 任一查询失败都视为整体失败：announcements 失败会丢公告，versions 失败会漏掉更新检测
             if (!announcements || !versions) {
                 setFetchError(true);
-                scheduleRetry();
+                scheduleNextFetch(FETCH_RETRY_INTERVAL_MS);
                 return;
             }
             const latestVersion = versions[0] || null;
@@ -123,11 +132,13 @@ export const useInitialData = (currentVersion: string) => {
                 latestVersion,
                 hasUpdate,
             });
+            scheduleNextFetch(FETCH_REFRESH_INTERVAL_MS);
         } catch (error) {
             console.error('Failed to fetch initial data:', error);
             setFetchError(true);
-            scheduleRetry();
+            scheduleNextFetch(FETCH_RETRY_INTERVAL_MS);
         } finally {
+            fetchInFlightRef.current = false;
             setLoading(false);
         }
     }, [currentVersion]);

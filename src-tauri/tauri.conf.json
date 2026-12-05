@@ -23,20 +23,7 @@
       }
     ],
     "security": {
-      "csp": null,
-      "capabilities": [
-        {
-          "identifier": "main-capability",
-          "windows": [
-            "main"
-          ],
-          "permissions": [
-            "core:default",
-            "shell:default",
-            "process:allow-exit"
-          ]
-        }
-      ]
+      "csp": null
     }
   },
   "plugins": {
