@@ -123,3 +123,10 @@ export interface ShaderCleanResult {
   removed_count: number;
   skipped_count: number;
 }
+
+export type OverlayPosition = 'top-left' | 'top-right';
+
+export interface OverlayConfig {
+  enabled: boolean;
+  position: OverlayPosition;
+}

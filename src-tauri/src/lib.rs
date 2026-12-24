@@ -1,3 +1,6 @@
+mod overlay;
+mod overlay_model;
+
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use sysinfo::{Pid, ProcessesToUpdate, System};
@@ -554,6 +557,7 @@ fn restrict_target_processes(
     ];
     let mut found = [false; 4];
     let mut restricted = [false; 4];
+    let mut restricted_pids = Vec::new();
 
     let mut message = String::new();
 
@@ -624,6 +628,7 @@ fn restrict_target_processes(
                 let details_str = details.join(", ");
                 if ok {
                     restricted[*idx] = true;
+                    restricted_pids.push(pid.as_u32());
                     message.push_str(&format!("{} (PID: {}) [{}]\n", display_name, pid, details_str));
                 } else {
                     message.push_str(&format!("{} (PID: {}) 所有优化均失败 [{}]\n", display_name, pid, details_str));
@@ -636,6 +641,10 @@ fn restrict_target_processes(
         if !found[*idx] {
             message.push_str(&format!("未找到{}进程\n", display_name));
         }
+    }
+
+    if !restricted_pids.is_empty() {
+        overlay::record_restricted_pids(&restricted_pids);
     }
 
     RestrictResult {
@@ -1089,6 +1098,8 @@ async fn get_process_performance() -> Vec<ProcessPerformance> {
         }
     }
 
+    overlay::ingest_performance_snapshot(&performances);
+
     performances
 }
 
@@ -1131,8 +1142,9 @@ fn toggle_main_window(app: &AppHandle) {
 }
 
 // 托盘菜单句柄：前端状态变化时通过 sync_tray_state 更新状态行与开关勾选
-struct TrayMenuState {
+pub(crate) struct TrayMenuState {
     status_item: MenuItem<tauri::Wry>,
+    pub(crate) overlay_item: CheckMenuItem<tauri::Wry>,
     auto_restrict_item: CheckMenuItem<tauri::Wry>,
     autostart_item: CheckMenuItem<tauri::Wry>,
 }
@@ -1141,6 +1153,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "ACE: 未运行", false, None::<&str>)?;
     let restrict_now = MenuItem::with_id(app, "restrict-now", "立即优化 ACE", true, None::<&str>)?;
     let clean_now = MenuItem::with_id(app, "clean-now", "立即清理内存", true, None::<&str>)?;
+    let overlay_toggle =
+        CheckMenuItem::with_id(app, "toggle-overlay", "监控悬浮窗", true, false, None::<&str>)?;
     let auto_restrict =
         CheckMenuItem::with_id(app, "toggle-autorestrict", "自动优化", true, false, None::<&str>)?;
     let autostart =
@@ -1156,6 +1170,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             &restrict_now,
             &clean_now,
             &PredefinedMenuItem::separator(app)?,
+            &overlay_toggle,
             &auto_restrict,
             &autostart,
             &PredefinedMenuItem::separator(app)?,
@@ -1186,6 +1201,9 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "clean-now" => {
                 let _ = app.emit("tray://clean-now", ());
             }
+            "toggle-overlay" => {
+                let _ = overlay::toggle_enabled(app);
+            }
             "toggle-autorestrict" => {
                 let _ = app.emit("tray://toggle-autorestrict", ());
             }
@@ -1204,6 +1222,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
     app.manage(TrayMenuState {
         status_item: status,
+        overlay_item: overlay_toggle,
         auto_restrict_item: auto_restrict,
         autostart_item: autostart,
     });
@@ -2612,6 +2631,21 @@ async fn clean_shader_caches() -> ShaderCleanResult {
     }
 }
 
+#[tauri::command]
+fn set_overlay_config(
+    app: AppHandle,
+    enabled: bool,
+    position: String,
+) -> Result<overlay_model::OverlayConfig, String> {
+    let pos = overlay_model::OverlayPosition::from_str_lossy(&position);
+    Ok(overlay::set_config(&app, enabled, pos))
+}
+
+#[tauri::command]
+fn get_overlay_config() -> overlay_model::OverlayConfig {
+    overlay::get_config()
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -2623,6 +2657,7 @@ pub fn run() {
         .manage(AppState)
         .setup(|app| {
             setup_tray(app.handle())?;
+            overlay::init_overlay(app.handle().clone());
             #[cfg(target_os = "windows")]
             std::thread::spawn(self_heal_autostart_task);
             let args: Vec<String> = std::env::args().collect();
@@ -2679,6 +2714,8 @@ pub fn run() {
             restore_gpu_names,
             get_shader_cache_info,
             clean_shader_caches,
+            set_overlay_config,
+            get_overlay_config,
 
         ])
         .run(tauri::generate_context!())

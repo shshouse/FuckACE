@@ -6,6 +6,8 @@ import type {
   ShaderCleanResult,
   MemoryCleanResult,
   MemoryCleanStatus,
+  OverlayConfig,
+  OverlayPosition,
   PerfDataPoint,
   ProcessPerformance,
   ProcessStatus,
@@ -329,4 +331,15 @@ export async function getShaderCacheInfo(): Promise<ShaderCacheInfo> {
 
 export async function cleanShaderCaches(): Promise<ShaderCleanResult> {
   return invoke<ShaderCleanResult>('clean_shader_caches');
+}
+
+export async function setOverlayConfig(
+  enabled: boolean,
+  position: OverlayPosition,
+): Promise<OverlayConfig> {
+  return invoke<OverlayConfig>('set_overlay_config', { enabled, position });
+}
+
+export async function getOverlayConfig(): Promise<OverlayConfig> {
+  return invoke<OverlayConfig>('get_overlay_config');
 }

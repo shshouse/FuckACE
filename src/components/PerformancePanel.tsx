@@ -1,13 +1,17 @@
-import { Box, Button, Paper, Typography } from '@mui/material';
+import { Box, Button, Paper, Stack, Switch, Tooltip, Typography } from '@mui/material';
 import { SaveAlt as SaveIcon } from '@mui/icons-material';
 import { MetricChart } from './MetricChart';
 import type { MetricLine } from './MetricChart';
-import type { PerfDataPoint } from '../types/app';
+import type { OverlayPosition, PerfDataPoint } from '../types/app';
 
 interface PerformancePanelProps {
   history: PerfDataPoint[];
   exportingReport: boolean;
+  overlayEnabled: boolean;
+  overlayPosition: OverlayPosition;
   onExportReport: () => void;
+  onToggleOverlay: (enabled: boolean) => void;
+  onChangeOverlayPosition: (position: OverlayPosition) => void;
 }
 
 interface ChartSection {
@@ -63,24 +67,59 @@ const chartSections: ChartSection[] = [
 export function PerformancePanel({
   history,
   exportingReport,
+  overlayEnabled,
+  overlayPosition,
   onExportReport,
+  onToggleOverlay,
+  onChangeOverlayPosition,
 }: PerformancePanelProps) {
+  const nextPosition: OverlayPosition = overlayPosition === 'top-left' ? 'top-right' : 'top-left';
+
   return (
     <Paper elevation={2} sx={{ p: 1.5, flex: 2, minWidth: 0, maxWidth: '100%' }}>
-      <Box display="flex" justifyContent="space-between" alignItems="center" sx={{ mb: 0.5 }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+      <Box display="flex" justifyContent="space-between" alignItems="center" sx={{ mb: 0.5, gap: 1 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
           ACE实时监控
         </Typography>
-        <Button
-          variant="outlined"
-          size="small"
-          startIcon={<SaveIcon />}
-          onClick={onExportReport}
-          disabled={exportingReport || history.length === 0}
-          sx={{ fontSize: '0.7rem', py: 0.2 }}
-        >
-          {exportingReport ? '生成中...' : '导出报告到桌面'}
-        </Button>
+        <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap">
+          <Tooltip
+            title="在无边框/窗口化游戏左上或右上角显示无背景实时占用（Alt+Shift+O 快捷开关，独占全屏下不可见）"
+            placement="bottom"
+            arrow
+          >
+            <Stack direction="row" spacing={0.25} alignItems="center" sx={{ cursor: 'help' }}>
+              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.7rem', whiteSpace: 'nowrap' }}>
+                悬浮窗
+              </Typography>
+              <Switch
+                size="small"
+                checked={overlayEnabled}
+                onChange={(event) => onToggleOverlay(event.target.checked)}
+                color="primary"
+              />
+            </Stack>
+          </Tooltip>
+          <Tooltip title="点击切换悬浮窗显示在屏幕左上角或右上角" placement="bottom" arrow>
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => onChangeOverlayPosition(nextPosition)}
+              sx={{ fontSize: '0.7rem', py: 0.2, px: 0.8, minWidth: 'auto', whiteSpace: 'nowrap' }}
+            >
+              {overlayPosition === 'top-left' ? '左上角' : '右上角'}
+            </Button>
+          </Tooltip>
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<SaveIcon />}
+            onClick={onExportReport}
+            disabled={exportingReport || history.length === 0}
+            sx={{ fontSize: '0.7rem', py: 0.2, whiteSpace: 'nowrap' }}
+          >
+            {exportingReport ? '生成中...' : '导出报告到桌面'}
+          </Button>
+        </Stack>
       </Box>
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.3 }}>
         {chartSections.map((section) => (

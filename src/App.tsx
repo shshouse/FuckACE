@@ -34,6 +34,7 @@ import {
   resetRegistryPriorityCommand,
   restrictProcesses,
   setAutoStartState,
+  setOverlayConfig,
   syncTrayState,
   type IoSampleMap,
   type LoggedCommandDefinition,
@@ -43,6 +44,8 @@ import { darkTheme, lightTheme } from './theme/appTheme';
 import type {
   LogEntry,
   MemoryCleanStatus,
+  OverlayConfig,
+  OverlayPosition,
   PerfDataPoint,
   ProcessPerformance,
   ProcessStatus,
@@ -75,6 +78,12 @@ function App() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [darkMode, setDarkMode] = useState(() => storage.getChoices().darkMode ?? true);
+  const [overlayEnabled, setOverlayEnabled] = useState(
+    () => storage.getChoices().overlayEnabled ?? false,
+  );
+  const [overlayPosition, setOverlayPosition] = useState<OverlayPosition>(() =>
+    storage.getChoices().overlayPosition === 'top-right' ? 'top-right' : 'top-left',
+  );
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
   const [performance, setPerformance] = useState<ProcessPerformance[]>([]);
   const [perfHistory, setPerfHistory] = useState<PerfDataPoint[]>([]);
@@ -430,6 +439,8 @@ function App() {
       autoMemoryCleanThreshold,
       affinityCores,
       darkMode,
+      overlayEnabled,
+      overlayPosition,
     } as Parameters<typeof storage.saveChoices>[0] & {
       autoMemoryCleanOnGameStart: boolean;
     });
@@ -444,7 +455,19 @@ function App() {
     autoMemoryCleanThreshold,
     affinityCores,
     darkMode,
+    overlayEnabled,
+    overlayPosition,
   ]);
+
+  useEffect(() => {
+    const cached = storage.getChoices();
+    const initialEnabled = cached.overlayEnabled ?? false;
+    const initialPosition: OverlayPosition =
+      cached.overlayPosition === 'top-right' ? 'top-right' : 'top-left';
+    void setOverlayConfig(initialEnabled, initialPosition).catch((error) => {
+      console.error('初始化监控悬浮窗状态失败:', error);
+    });
+  }, []);
 
   useEffect(() => {
     if (!autoRestrict || !systemInfo?.is_admin) {
@@ -549,6 +572,18 @@ function App() {
     };
   }, [executeOnce, performCleanup, toggleAutoStartup]);
 
+  // 独立生命周期订阅：热键 Alt+Shift+O 或托盘切换悬浮窗时同步前端开关与缓存，不随其他业务状态重建解绑
+  useEffect(() => {
+    const unlistenPromise = listen<OverlayConfig>('overlay://state-changed', (event) => {
+      setOverlayEnabled(event.payload.enabled);
+      setOverlayPosition(event.payload.position);
+    });
+
+    return () => {
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, []);
+
   const trayStatusText = useMemo(() => {
     if (!hasAceProcess(performance)) {
       return 'ACE: 未运行';
@@ -594,6 +629,28 @@ function App() {
   const toggleDarkMode = () => {
     setDarkMode((currentValue) => !currentValue);
   };
+
+  const handleToggleOverlay = useCallback(
+    (enabled: boolean) => {
+      setOverlayEnabled(enabled);
+      void setOverlayConfig(enabled, overlayPosition).catch((error) => {
+        console.error('切换监控悬浮窗失败:', error);
+        addLog(`切换监控悬浮窗失败: ${error}`);
+      });
+    },
+    [addLog, overlayPosition],
+  );
+
+  const handleChangeOverlayPosition = useCallback(
+    (position: OverlayPosition) => {
+      setOverlayPosition(position);
+      void setOverlayConfig(overlayEnabled, position).catch((error) => {
+        console.error('切换悬浮窗位置失败:', error);
+        addLog(`切换悬浮窗位置失败: ${error}`);
+      });
+    },
+    [addLog, overlayEnabled],
+  );
 
   const openExternalLink = async (url: string) => {
     try {
@@ -658,7 +715,11 @@ function App() {
             <PerformancePanel
               history={displayedHistory}
               exportingReport={exportingReport}
+              overlayEnabled={overlayEnabled}
+              overlayPosition={overlayPosition}
               onExportReport={generateReport}
+              onToggleOverlay={handleToggleOverlay}
+              onChangeOverlayPosition={handleChangeOverlayPosition}
             />
             <Box display="flex" flexDirection="column" gap={1} sx={{ flex: 1, minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
               <SystemInfoCard systemInfo={systemInfo} />
