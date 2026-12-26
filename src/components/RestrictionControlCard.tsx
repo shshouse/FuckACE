@@ -18,6 +18,10 @@ import {
   Typography,
 } from '@mui/material';
 import type { SwitchProps } from '@mui/material/Switch';
+import {
+  classifyAceProcessSlot,
+  type AceProcessSlot,
+} from '../services/processControl';
 import type {
   ProcessStatus,
   RestrictionSettingKey,
@@ -33,6 +37,7 @@ interface SettingItem {
 
 interface MonitoredProcessItem {
   label: string;
+  slot: AceProcessSlot;
   getRestricted: (status: ProcessStatus | null) => boolean;
 }
 
@@ -65,18 +70,22 @@ const settingItems: SettingItem[] = [
 const monitoredProcesses: MonitoredProcessItem[] = [
   {
     label: 'SGuard64',
+    slot: 'sguard',
     getRestricted: (status) => status?.sguard64_restricted || false,
   },
   {
     label: 'SGuardSvc64',
+    slot: 'sguardsvc',
     getRestricted: (status) => status?.sguardsvc64_restricted || false,
   },
   {
     label: 'ACE-Tray',
+    slot: 'acetray',
     getRestricted: (status) => status?.ace_tray_restricted || false,
   },
   {
     label: 'ACE-Service64',
+    slot: 'aceservice',
     getRestricted: (status) => status?.ace_service_restricted || false,
   },
 ];
@@ -282,7 +291,7 @@ export function RestrictionControlCard({
               <StatusTile
                 key={item.label}
                 item={item}
-                found={gameProcesses.includes(item.label)}
+                found={gameProcesses.some((name) => classifyAceProcessSlot(name) === item.slot)}
                 processStatus={processStatus}
               />
             ))}

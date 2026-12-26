@@ -1,20 +1,13 @@
 use crate::overlay_model::{
-    compute_inline_hud_layout, compute_overlay_origin, format_cpu, format_io, format_mem,
-    sync_and_resolve_status, BgraCanvas, InlineTextWidths, IoTracker, OverlayAceStatus,
-    OverlayConfig, OverlayHistory, OverlayPosition, OverlaySample,
+    classify_ace_process_slot, compute_inline_hud_layout, compute_overlay_origin, format_cpu,
+    format_io, format_mem, sync_and_resolve_status, BgraCanvas, InlineTextWidths, IoTracker,
+    OverlayAceStatus, OverlayConfig, OverlayHistory, OverlayPosition, OverlaySample,
 };
 use std::collections::HashSet;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use sysinfo::{ProcessesToUpdate, System};
 use tauri::{AppHandle, Emitter, Manager};
-
-const ACE_TARGETS: &[&str] = &[
-    "sguard64.exe",
-    "sguardsvc64.exe",
-    "ace-tray.exe",
-    "ace-service64.exe",
-];
 
 #[cfg(target_os = "windows")]
 const WM_OVERLAY_REFRESH: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
@@ -362,8 +355,8 @@ fn sampler_thread(service: Arc<OverlayService>) {
             let mut io_inputs = Vec::new();
 
             for (pid, process) in system.processes() {
-                let name = process.name().to_string_lossy().to_lowercase();
-                if ACE_TARGETS.iter().any(|target| name.contains(target)) {
+                let raw_name = process.name().to_string_lossy();
+                if classify_ace_process_slot(&raw_name).is_some() {
                     let raw_pid = pid.as_u32();
                     active_pids.push(raw_pid);
                     total_cpu += (process.cpu_usage() / logical_cores).max(0.0);

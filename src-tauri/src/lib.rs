@@ -49,24 +49,78 @@ struct ProcessPerformance {
 struct AppState;
 
 const TASK_NAME: &str = "FuckACE_AutoStart";
+const MIN_TRIM_WORKING_SET_BYTES: usize = 15 * 1024 * 1024;
+const TRIM_BATCH_YIELD_EVERY: usize = 12;
+
 const MEMORY_CLEAN_PROTECTED_PROCESS_NAMES: &[&str] = &[
+    // 内核 / 会话 / 内存压缩 / 驱动宿主（强行清空会触发全系统缺页风暴与冻屏）
     "system",
+    "secure system",
     "registry",
+    "memory compression",
+    "vmmem",
+    "vmmemwsl",
     "smss.exe",
     "csrss.exe",
     "wininit.exe",
     "winlogon.exe",
     "services.exe",
     "lsass.exe",
+    "lsaiso.exe",
     "svchost.exe",
     "fontdrvhost.exe",
     "dwm.exe",
+    "wudfhost.exe",
+    "spoolsv.exe",
+    "dllhost.exe",
+    "taskhostw.exe",
+    "conhost.exe",
+    // 桌面 Shell / 输入法钩子（被换出磁盘会导致键鼠焦点假死）/ 实时音频引擎
     "explorer.exe",
+    "sihost.exe",
+    "ctfmon.exe",
+    "textinputhost.exe",
+    "chsime.exe",
+    "chtbrkr.exe",
+    "audiodg.exe",
+    "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe",
+    "runtimebroker.exe",
+    // 显卡驱动用户态容器与图层（被抽空极易导致画面冻结或黑屏闪烁）
+    "nvdisplay.container.exe",
+    "nvcontainer.exe",
+    "nvsphelper64.exe",
+    "nvidia overlay.exe",
+    "nvidia share.exe",
+    "atieclxx.exe",
+    "atiesrxx.exe",
+    "amdrsserv.exe",
+    "amdow.exe",
+    "radeonsoftware.exe",
+    "igfxem.exe",
+    "igfxhk.exe",
+    "igfxcuiservice.exe",
+    // 杀软实时监控守护进程（避免后续 OpenProcess 触发杀软自身缺页风暴）
+    "msmpeng.exe",
+    "nissrv.exe",
+    "securityhealthservice.exe",
+    "hipsdaemon.exe",
+    "wsctrlsvc.exe",
+    "usysdiag.exe",
+    // 自身与 ACE 进程
     "fuckace.exe",
     "sguard64.exe",
+    "sguard32.exe",
+    "sguard.exe",
     "sguardsvc64.exe",
+    "sguardsvc32.exe",
+    "sguardsvc.exe",
     "ace-tray.exe",
     "ace-service64.exe",
+    "ace-service32.exe",
+    "ace-service.exe",
+    "aceservice.exe",
+    // 已收录及常见大型游戏主进程
     "deltaforceclient-win64-shipping.exe",
     "valorant-win64-shipping.exe",
     "league of legends.exe",
@@ -74,6 +128,9 @@ const MEMORY_CLEAN_PROTECTED_PROCESS_NAMES: &[&str] = &[
     "discovery.exe",
     "nzfuture-win64-shipping.exe",
     "crossfire.exe",
+    "cfhd.exe",
+    "cfhd-the10thzone.exe",
+    "cfhd-win64-shipping.exe",
     "dnf.exe",
     "nrc-win64-shipping.exe",
     "client-win64-shipping.exe",
@@ -82,12 +139,19 @@ const MEMORY_CLEAN_PROTECTED_PROCESS_NAMES: &[&str] = &[
     "thedivision2.exe",
     "endfield.exe",
     "calabiyau-win64-shipping.exe",
+    "nba2kol2.exe",
+    "cs2.exe",
+    "tslgame.exe",
+    "r5apex.exe",
+    "overwatch.exe",
+    "cod.exe",
 ];
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct WorkingSetCleanStats {
     processes_total: usize,
     protected_skipped: usize,
+    small_skipped: usize,
     processes_attempted: usize,
     processes_trimmed: usize,
 }
@@ -95,7 +159,9 @@ struct WorkingSetCleanStats {
 const ALL_MONITORED_EXE_NAMES: &[&str] = &[
     "DeltaForceClient-Win64-Shipping.exe",
     "SGuard64.exe",
+    "SGuard32.exe",
     "SGuardSvc64.exe",
+    "SGuardSvc32.exe",
     "ACE-Tray.exe",
     "ACE-Service64.exe",
     "VALORANT-Win64-Shipping.exe",
@@ -548,12 +614,11 @@ fn restrict_target_processes(
 
     let (target_cores, core_mask, is_custom) = resolve_affinity(affinity_cores);
 
-    // (匹配用的进程名小写, 展示名, 结果字段索引)
-    let targets = [
-        ("sguard64.exe", "SGuard64.exe", 0usize),
-        ("sguardsvc64.exe", "SGuardSvc64.exe", 1usize),
-        ("ace-tray.exe", "ACE-Tray.exe", 2usize),
-        ("ace-service64.exe", "ACE-Service64.exe", 3usize),
+    let slot_labels = [
+        "SGuard64/32.exe",
+        "SGuardSvc64/32.exe",
+        "ACE-Tray.exe",
+        "ACE-Service64/32.exe",
     ];
     let mut found = [false; 4];
     let mut restricted = [false; 4];
@@ -615,30 +680,36 @@ fn restrict_target_processes(
     }
 
     for (pid, process) in system.processes() {
-        let process_name = process.name().to_string_lossy().to_lowercase();
+        let actual_name = process.name().to_string_lossy();
+        let Some(idx) = overlay_model::classify_ace_process_slot(&actual_name) else {
+            continue;
+        };
 
-        for (match_name, display_name, idx) in &targets {
-            if process_name.contains(match_name) {
-                found[*idx] = true;
-                let (ok, details) = restrict_single_process(
-                    *pid, enable_cpu_affinity, enable_process_priority,
-                    enable_efficiency_mode, enable_io_priority, enable_memory_priority,
-                    core_mask,
-                );
-                let details_str = details.join(", ");
-                if ok {
-                    restricted[*idx] = true;
-                    restricted_pids.push(pid.as_u32());
-                    message.push_str(&format!("{} (PID: {}) [{}]\n", display_name, pid, details_str));
-                } else {
-                    message.push_str(&format!("{} (PID: {}) 所有优化均失败 [{}]\n", display_name, pid, details_str));
-                }
-            }
+        found[idx] = true;
+        let (ok, details) = restrict_single_process(
+            *pid,
+            enable_cpu_affinity,
+            enable_process_priority,
+            enable_efficiency_mode,
+            enable_io_priority,
+            enable_memory_priority,
+            core_mask,
+        );
+        let details_str = details.join(", ");
+        if ok {
+            restricted[idx] = true;
+            restricted_pids.push(pid.as_u32());
+            message.push_str(&format!("{} (PID: {}) [{}]\n", actual_name, pid, details_str));
+        } else {
+            message.push_str(&format!(
+                "{} (PID: {}) 所有优化均失败 [{}]\n",
+                actual_name, pid, details_str
+            ));
         }
     }
 
-    for (_, display_name, idx) in &targets {
-        if !found[*idx] {
+    for (idx, display_name) in slot_labels.iter().enumerate() {
+        if !found[idx] {
             message.push_str(&format!("未找到{}进程\n", display_name));
         }
     }
@@ -1069,32 +1140,22 @@ async fn get_process_performance() -> Vec<ProcessPerformance> {
     // 除以逻辑核数换成占整机百分比，与任务管理器口径一致
     let logical_cores = system.cpus().len().max(1) as f32;
 
-    let target_names = vec![
-        "sguard64.exe",
-        "sguardsvc64.exe",
-        "ace-tray.exe",
-        "ace-service64.exe",
-    ];
     let mut performances = Vec::new();
 
     for (pid, process) in system.processes() {
-        let process_name = process.name().to_string_lossy().to_lowercase();
-
-        for target in &target_names {
-            if process_name.contains(target) {
-                let disk = process.disk_usage();
-                performances.push(ProcessPerformance {
-                    pid: pid.as_u32(),
-                    name: process.name().to_string_lossy().to_string(),
-                    cpu_usage: process.cpu_usage() / logical_cores,
-                    memory_mb: process.memory() as f64 / 1024.0 / 1024.0,
-                    // 返回累计字节数,由前端跨采样做差分计算速率;
-                    // 窗口增量(read_bytes/written_bytes)只覆盖此处 200ms 刷新间隔,不能直接当速率用
-                    disk_total_read_bytes: disk.total_read_bytes,
-                    disk_total_write_bytes: disk.total_written_bytes,
-                });
-                break;
-            }
+        let raw_name = process.name().to_string_lossy();
+        if overlay_model::classify_ace_process_slot(&raw_name).is_some() {
+            let disk = process.disk_usage();
+            performances.push(ProcessPerformance {
+                pid: pid.as_u32(),
+                name: raw_name.to_string(),
+                cpu_usage: process.cpu_usage() / logical_cores,
+                memory_mb: process.memory() as f64 / 1024.0 / 1024.0,
+                // 返回累计字节数,由前端跨采样做差分计算速率;
+                // 窗口增量(read_bytes/written_bytes)只覆盖此处 200ms 刷新间隔,不能直接当速率用
+                disk_total_read_bytes: disk.total_read_bytes,
+                disk_total_write_bytes: disk.total_written_bytes,
+            });
         }
     }
 
@@ -1312,10 +1373,17 @@ async fn lower_ace_priority() -> Result<String, String> {
     if !is_elevated() {
         return Err("需要管理员权限才能修改注册表".to_string());
     }
-    let results: Vec<String> = ["SGuard64.exe", "SGuardSvc64.exe", "ACE-Tray.exe", "ACE-Service64.exe"]
-        .iter()
-        .map(|name| set_game_registry_priority(name, 1, 1).unwrap_or_else(|e| e))
-        .collect();
+    let results: Vec<String> = [
+        "SGuard64.exe",
+        "SGuard32.exe",
+        "SGuardSvc64.exe",
+        "SGuardSvc32.exe",
+        "ACE-Tray.exe",
+        "ACE-Service64.exe",
+    ]
+    .iter()
+    .map(|name| set_game_registry_priority(name, 1, 1).unwrap_or_else(|e| e))
+    .collect();
     Ok(results.join("\n"))
 }
 
@@ -1545,10 +1613,91 @@ fn enable_privilege(privilege_name: &str) -> bool {
 }
 
 fn is_memory_clean_protected_process(process_name: &str) -> bool {
-    let normalized_name = process_name.to_lowercase();
+    let normalized_name = process_name.trim().to_lowercase();
     MEMORY_CLEAN_PROTECTED_PROCESS_NAMES
         .iter()
         .any(|protected_name| normalized_name == *protected_name)
+}
+
+fn is_worth_trimming_working_set(working_set_bytes: usize) -> bool {
+    working_set_bytes >= MIN_TRIM_WORKING_SET_BYTES
+}
+
+fn collect_protected_tree_pids(
+    pid_parent_pairs: &[(u32, u32)],
+    root_pids: &[u32],
+) -> std::collections::HashSet<u32> {
+    let mut protected: std::collections::HashSet<u32> =
+        root_pids.iter().copied().filter(|&pid| pid != 0).collect();
+
+    loop {
+        let mut added = false;
+        for &(pid, parent_pid) in pid_parent_pairs {
+            if pid != 0 && protected.contains(&parent_pid) && !protected.contains(&pid) {
+                protected.insert(pid);
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+
+    protected
+}
+
+fn should_skip_process_for_memory_clean(
+    pid: u32,
+    process_name: &str,
+    process_session_id: Option<u32>,
+    current_session_id: Option<u32>,
+    protected_tree: &std::collections::HashSet<u32>,
+) -> bool {
+    if pid == 0 || pid == 4 || protected_tree.contains(&pid) {
+        return true;
+    }
+
+    // 跳过全部 Session 0 系统服务与内核宿主进程，只清理当前桌面会话的后台应用
+    if let (Some(proc_sess), Some(cur_sess)) = (process_session_id, current_session_id) {
+        if cur_sess > 0 && proc_sess != cur_sess {
+            return true;
+        }
+    }
+
+    is_memory_clean_protected_process(process_name)
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+extern "system" {
+    fn ProcessIdToSessionId(dw_process_id: u32, p_session_id: *mut u32) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+fn query_process_session_id(pid: u32) -> Option<u32> {
+    let mut session_id = 0u32;
+    let ok = unsafe { ProcessIdToSessionId(pid, &mut session_id as *mut u32) };
+    if ok != 0 {
+        Some(session_id)
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn query_foreground_window_pid() -> Option<u32> {
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return None;
+        }
+        let mut fg_pid = 0u32;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut fg_pid));
+        (fg_pid != 0).then_some(fg_pid)
+    }
 }
 
 fn get_process_entry_name(
@@ -1569,18 +1718,19 @@ fn empty_safe_working_sets() -> WorkingSetCleanStats {
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
     };
-    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::ProcessStatus::{
+        EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
     use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_SET_QUOTA,
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
     };
 
     let current_pid = std::process::id();
-    let mut stats = WorkingSetCleanStats {
-        processes_total: 0,
-        protected_skipped: 0,
-        processes_attempted: 0,
-        processes_trimmed: 0,
-    };
+    let current_session = query_process_session_id(current_pid);
+    let foreground_pid = query_foreground_window_pid();
+    let mut stats = WorkingSetCleanStats::default();
+
+    let mut entries: Vec<(u32, u32, String)> = Vec::with_capacity(256);
 
     unsafe {
         let snapshot = match CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
@@ -1597,33 +1747,11 @@ fn empty_safe_working_sets() -> WorkingSetCleanStats {
 
         if Process32FirstW(snapshot, &mut entry).is_ok() {
             loop {
-                stats.processes_total += 1;
-                let pid = entry.th32ProcessID;
-
-                let process_name = get_process_entry_name(&entry);
-                let is_protected = pid == 0
-                    || pid == 4
-                    || pid == current_pid
-                    || is_memory_clean_protected_process(&process_name);
-
-                if is_protected {
-                    stats.protected_skipped += 1;
-                } else {
-                    stats.processes_attempted += 1;
-
-                    if let Ok(handle) = OpenProcess(
-                        PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA,
-                        false,
-                        pid,
-                    ) {
-                        if !handle.is_invalid() {
-                            if EmptyWorkingSet(handle).is_ok() {
-                                stats.processes_trimmed += 1;
-                            }
-                            let _ = CloseHandle(handle);
-                        }
-                    }
-                }
+                entries.push((
+                    entry.th32ProcessID,
+                    entry.th32ParentProcessID,
+                    get_process_entry_name(&entry),
+                ));
 
                 if Process32NextW(snapshot, &mut entry).is_err() {
                     break;
@@ -1632,6 +1760,68 @@ fn empty_safe_working_sets() -> WorkingSetCleanStats {
         }
 
         let _ = CloseHandle(snapshot);
+    }
+
+    stats.processes_total = entries.len();
+
+    let pid_parent_pairs: Vec<(u32, u32)> =
+        entries.iter().map(|&(pid, ppid, _)| (pid, ppid)).collect();
+    let mut roots = vec![current_pid];
+    if let Some(fg_pid) = foreground_pid {
+        if fg_pid != current_pid {
+            roots.push(fg_pid);
+        }
+    }
+    let protected_tree = collect_protected_tree_pids(&pid_parent_pairs, &roots);
+
+    for (pid, _, process_name) in entries {
+        let proc_session = query_process_session_id(pid);
+        if should_skip_process_for_memory_clean(
+            pid,
+            &process_name,
+            proc_session,
+            current_session,
+            &protected_tree,
+        ) {
+            stats.protected_skipped += 1;
+            continue;
+        }
+
+        unsafe {
+            let Ok(handle) = OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
+                false,
+                pid,
+            ) else {
+                continue;
+            };
+
+            if handle.is_invalid() {
+                continue;
+            }
+
+            // 抓大放小：跳过 < 15 MB 的微型进程，大幅减少无意义的内核锁与杀软回调开销
+            let mut pmc: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+            pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            let mem_ok = GetProcessMemoryInfo(handle, &mut pmc, pmc.cb).is_ok();
+            if mem_ok && !is_worth_trimming_working_set(pmc.WorkingSetSize) {
+                stats.small_skipped += 1;
+                let _ = CloseHandle(handle);
+                continue;
+            }
+
+            stats.processes_attempted += 1;
+            let trimmed_ok = EmptyWorkingSet(handle).is_ok();
+            let _ = CloseHandle(handle);
+
+            if trimmed_ok {
+                stats.processes_trimmed += 1;
+                // 分批微让步：每修剪 12 个后台大进程微歇 3ms，抚平磁盘换页尖峰防止画面掉帧
+                if stats.processes_trimmed % TRIM_BATCH_YIELD_EVERY == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(3));
+                }
+            }
+        }
     }
 
     stats
@@ -1674,29 +1864,33 @@ struct MemoryCleanResult {
 async fn clean_memory_and_temp() -> MemoryCleanResult {
     let mut messages = Vec::new();
 
-    if !enable_debug_privilege() {
-        messages.push("警告: SeDebugPrivilege 提权失败".to_string());
-    }
-    if !enable_privilege("SeIncreaseQuotaPrivilege") {
-        messages.push("警告: SeIncreaseQuotaPrivilege 提权失败，部分进程可能无法修剪".to_string());
-    }
-
     let mut system_before = System::new();
     system_before.refresh_memory();
     let used_before = system_before.used_memory();
 
-    let stats = empty_safe_working_sets();
+    // 不开启 SeDebugPrivilege（避免误触受保护内核/驱动宿主），在独立阻塞线程中执行修剪
+    let (stats, quota_ok) = tokio::task::spawn_blocking(|| {
+        let ok = enable_privilege("SeIncreaseQuotaPrivilege");
+        (empty_safe_working_sets(), ok)
+    })
+    .await
+    .unwrap_or_else(|_| (WorkingSetCleanStats::default(), false));
+
+    if !quota_ok {
+        messages.push("提示: SeIncreaseQuotaPrivilege 未获取，仅清理当前权限可达进程".to_string());
+    }
+
     messages.push(format!(
-        "安全清理完成，已修剪 {}/{} 个普通后台进程工作集",
+        "安全清理完成，已修剪 {}/{} 个后台大内存进程工作集",
         stats.processes_trimmed, stats.processes_attempted
     ));
     messages.push(format!(
-        "已跳过 {} 个游戏/ACE/系统/自身保护进程",
-        stats.protected_skipped
+        "已跳过 {} 个系统/驱动/前台游戏保护进程及 {} 个 <15MB 微型进程",
+        stats.protected_skipped, stats.small_skipped
     ));
     messages.push("已跳过系统缓存/Standby List清理，避免影响游戏资源缓存".to_string());
 
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
 
     let mut system_after = System::new();
     system_after.refresh_memory();
@@ -2036,9 +2230,15 @@ async fn get_ace_report() -> AceReport {
     system.refresh_processes(ProcessesToUpdate::All, true);
     let wanted = [
         "sguard64",
+        "sguard32",
+        "sguard",
         "sguardsvc64",
+        "sguardsvc32",
+        "sguardsvc",
         "ace-tray",
         "ace-service64",
+        "ace-service32",
+        "ace-service",
         "ace-base",
         "aceservice",
     ];
@@ -2720,4 +2920,130 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod memory_clean_tests {
+    use super::*;
+
+    #[test]
+    fn protected_tree_includes_self_and_foreground_descendants_but_not_unrelated_siblings() {
+        // explorer(100) -> FuckACE(200) -> msedgewebview2(201) -> msedgewebview2_gpu(202)
+        // explorer(100) -> UnrelatedGame(300) -> GameHelper(301)
+        // explorer(100) -> WeGame(400) -> msedgewebview2(401)
+        let pairs = vec![
+            (100, 1),
+            (200, 100),
+            (201, 200),
+            (202, 201),
+            (300, 100),
+            (301, 300),
+            (400, 100),
+            (401, 400),
+        ];
+        let tree = collect_protected_tree_pids(&pairs, &[200, 300]);
+        assert!(tree.contains(&200));
+        assert!(tree.contains(&201));
+        assert!(tree.contains(&202));
+        assert!(tree.contains(&300));
+        assert!(tree.contains(&301));
+        assert!(!tree.contains(&100));
+        assert!(!tree.contains(&400));
+        assert!(!tree.contains(&401), "其他后台软件内嵌的 WebView2 仍应允许被清理");
+    }
+
+    #[test]
+    fn skip_policy_protects_session0_gpu_ime_av_and_games_while_allowing_ram_hogs() {
+        let protected_tree: std::collections::HashSet<u32> = [200, 201, 300].into_iter().collect();
+
+        // Session 0 系统服务进程一律跳过（无需靠名字枚举兜底）
+        assert!(should_skip_process_for_memory_clean(
+            888,
+            "SomeDriverService.exe",
+            Some(0),
+            Some(1),
+            &protected_tree,
+        ));
+
+        // 冻屏高危进程（内核压缩、显卡驱动、输入法、音频、杀软、已收录游戏）必须保护
+        for critical in [
+            "Memory Compression",
+            "Secure System",
+            "WUDFHost.exe",
+            "NVDisplay.Container.exe",
+            "nvcontainer.exe",
+            "atieclxx.exe",
+            "amdrsserv.exe",
+            "igfxEM.exe",
+            "ctfmon.exe",
+            "TextInputHost.exe",
+            "ChsIME.exe",
+            "audiodg.exe",
+            "sihost.exe",
+            "MsMpEng.exe",
+            "HipsDaemon.exe",
+            "CFHD.exe",
+            "CFHD-The10thZone.exe",
+            "NBA2KOL2.exe",
+        ] {
+            assert!(
+                should_skip_process_for_memory_clean(
+                    999,
+                    critical,
+                    Some(1),
+                    Some(1),
+                    &protected_tree,
+                ),
+                "漏保高危进程: {critical}"
+            );
+        }
+
+        // FuckACE 自身子进程树与当前前台游戏进程树必须保护
+        assert!(should_skip_process_for_memory_clean(
+            201,
+            "msedgewebview2.exe",
+            Some(1),
+            Some(1),
+            &protected_tree,
+        ));
+        assert!(should_skip_process_for_memory_clean(
+            300,
+            "UnknownNewSteamGame.exe",
+            Some(1),
+            Some(1),
+            &protected_tree,
+        ));
+
+        // 真正的后台吃内存大户（浏览器、聊天软件、平台内嵌网页）必须放行清理
+        for hog in [
+            "chrome.exe",
+            "msedge.exe",
+            "QQ.exe",
+            "WeChatAppEx.exe",
+            "steamwebhelper.exe",
+            "KOOK.exe",
+            "Discord.exe",
+            "wegame.exe",
+            "msedgewebview2.exe", // 非自身子进程树的第三方后台 WebView2
+        ] {
+            assert!(
+                !should_skip_process_for_memory_clean(
+                    5000,
+                    hog,
+                    Some(1),
+                    Some(1),
+                    &protected_tree,
+                ),
+                "误伤保护了本应清理的后台内存大户: {hog}"
+            );
+        }
+    }
+
+    #[test]
+    fn working_set_threshold_skips_tiny_processes_under_15mb() {
+        assert!(!is_worth_trimming_working_set(4 * 1024 * 1024));
+        assert!(!is_worth_trimming_working_set(15 * 1024 * 1024 - 1));
+        assert!(is_worth_trimming_working_set(15 * 1024 * 1024));
+        assert!(is_worth_trimming_working_set(400 * 1024 * 1024));
+    }
 }

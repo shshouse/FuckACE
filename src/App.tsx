@@ -516,11 +516,7 @@ function App() {
     }
 
     if (hasAutoRestricted) {
-      addLog('ACE进程已关闭，显示窗口');
-      const win = getCurrentWindow();
-      void win.unminimize().catch(() => {});
-      void win.show().catch(() => {});
-      void win.setFocus().catch(() => {});
+      addLog('ACE进程已关闭');
     }
     setHasAutoRestricted(false);
   }, [addLog, hasAutoRestricted, performance]);

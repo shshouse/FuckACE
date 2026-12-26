@@ -34,7 +34,32 @@ type RestrictionExecutionOptions = Pick<
   affinityCores?: number[];
 };
 
-const aceProcessNames = ['sguard64.exe', 'sguardsvc64.exe', 'ace-tray.exe', 'ace-service64.exe'];
+export type AceProcessSlot = 'sguard' | 'sguardsvc' | 'acetray' | 'aceservice';
+
+export function classifyAceProcessSlot(rawName: string): AceProcessSlot | null {
+  const fileName = rawName.split(/[\\/]/).pop()?.trim().toLowerCase() ?? '';
+  const stem = fileName.endsWith('.exe') ? fileName.slice(0, -4) : fileName;
+
+  switch (stem) {
+    case 'sguard64':
+    case 'sguard32':
+    case 'sguard':
+      return 'sguard';
+    case 'sguardsvc64':
+    case 'sguardsvc32':
+    case 'sguardsvc':
+      return 'sguardsvc';
+    case 'ace-tray':
+      return 'acetray';
+    case 'ace-service64':
+    case 'ace-service32':
+    case 'ace-service':
+    case 'aceservice':
+      return 'aceservice';
+    default:
+      return null;
+  }
+}
 
 export const lowerAcePriorityCommand: LoggedCommandDefinition = {
   command: 'lower_ace_priority',
@@ -235,10 +260,7 @@ export async function cleanMemoryAndTemp() {
 }
 
 export function hasAceProcess(performance: ProcessPerformance[]) {
-  return performance.some((process) => {
-    const normalizedName = process.name.toLowerCase();
-    return aceProcessNames.some((aceProcessName) => normalizedName.includes(aceProcessName));
-  });
+  return performance.some((process) => classifyAceProcessSlot(process.name) !== null);
 }
 
 export interface IoSample {
@@ -274,10 +296,10 @@ export function buildPerformancePoint(
   performance: ProcessPerformance[],
   prevIoSamples: IoSampleMap,
 ): PerfDataPoint {
-  const sguardProcess = performance.find((process) => process.name.toLowerCase().includes('sguard64.exe'));
-  const sguardServiceProcess = performance.find((process) => process.name.toLowerCase().includes('sguardsvc64.exe'));
-  const aceTrayProcess = performance.find((process) => process.name.toLowerCase().includes('ace-tray.exe'));
-  const aceServiceProcess = performance.find((process) => process.name.toLowerCase().includes('ace-service64.exe'));
+  const sguardProcess = performance.find((process) => classifyAceProcessSlot(process.name) === 'sguard');
+  const sguardServiceProcess = performance.find((process) => classifyAceProcessSlot(process.name) === 'sguardsvc');
+  const aceTrayProcess = performance.find((process) => classifyAceProcessSlot(process.name) === 'acetray');
+  const aceServiceProcess = performance.find((process) => classifyAceProcessSlot(process.name) === 'aceservice');
   const nowMs = Date.now();
 
   // 进程消失后清掉旧采样,避免跨越无数据的时间段算出一个失真平均速率

@@ -59,7 +59,7 @@ pub enum OverlayAceStatus {
 
 impl OverlayAceStatus {
     pub fn label(&self) -> &'static str {
-        "ACE"
+        "FuckACE"
     }
 
     pub fn color_rgb(&self) -> (u8, u8, u8) {
@@ -83,6 +83,26 @@ pub fn sync_and_resolve_status(
         OverlayAceStatus::Restricted
     } else {
         OverlayAceStatus::Unrestricted
+    }
+}
+
+/// 将进程名（兼容不同大小写、带不带 `.exe` 或路径、64位/32位/无后缀变体）归类为 4 个标准槽位：
+/// 0 = SGuard, 1 = SGuardSvc, 2 = ACE-Tray, 3 = ACE-Service；避免误匹配 SGuardUpdate 等更新进程。
+pub fn classify_ace_process_slot(raw_name: &str) -> Option<usize> {
+    let file_name = raw_name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(raw_name)
+        .trim()
+        .to_ascii_lowercase();
+    let stem = file_name.strip_suffix(".exe").unwrap_or(&file_name);
+
+    match stem {
+        "sguard64" | "sguard32" | "sguard" => Some(0),
+        "sguardsvc64" | "sguardsvc32" | "sguardsvc" => Some(1),
+        "ace-tray" => Some(2),
+        "ace-service64" | "ace-service32" | "ace-service" | "aceservice" => Some(3),
+        _ => None,
     }
 }
 
@@ -663,7 +683,7 @@ mod tests {
         assert_eq!(io_high, "2.0M/s");
         assert_eq!(ic2, (0xfb, 0x92, 0x3c));
 
-        assert_eq!(OverlayAceStatus::Restricted.label(), "ACE");
+        assert_eq!(OverlayAceStatus::Restricted.label(), "FuckACE");
     }
 
     #[test]
@@ -792,5 +812,53 @@ mod tests {
         );
         assert_eq!(right_a.io_spark_x + 48, 540 - 4);
         assert!(right_a.status_x >= 4);
+    }
+
+    #[test]
+    fn classify_ace_process_slot_matches_case_variants_and_32bit_without_false_positives() {
+        for sguard in [
+            "SGuard64.exe",
+            "sguard64.exe",
+            "SGuard32.exe",
+            "sguard.exe",
+            "SGuard64",
+            r"C:\Program Files\AntiCheatExpert\SGuard\x86\SGuard32.exe",
+        ] {
+            assert_eq!(classify_ace_process_slot(sguard), Some(0), "failed on {sguard}");
+        }
+
+        for svc in [
+            "SGuardSvc64.exe",
+            "sguardsvc64.exe",
+            "SGuardSvc32.exe",
+            "sguardsvc.exe",
+            "SGuardSvc64",
+        ] {
+            assert_eq!(classify_ace_process_slot(svc), Some(1), "failed on {svc}");
+        }
+
+        for tray in ["ACE-Tray.exe", "Ace-Tray.exe", "ace-tray.exe", "ace-tray"] {
+            assert_eq!(classify_ace_process_slot(tray), Some(2), "failed on {tray}");
+        }
+
+        for service in [
+            "ACE-Service64.exe",
+            "ace-service64.exe",
+            "ACE-Service32.exe",
+            "ace-service.exe",
+            "ACEService.exe",
+        ] {
+            assert_eq!(classify_ace_process_slot(service), Some(3), "failed on {service}");
+        }
+
+        for non_target in [
+            "SGuardUpdate64.exe",
+            "SGuardUpdate32.exe",
+            "CFHD.exe",
+            "FuckACE.exe",
+            "",
+        ] {
+            assert_eq!(classify_ace_process_slot(non_target), None, "false positive on {non_target}");
+        }
     }
 }
