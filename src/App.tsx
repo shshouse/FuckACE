@@ -56,6 +56,7 @@ import type {
 import { storage } from './utils/storage';
 
 const maxVisibleHistoryPoints = 360;
+const STARTUP_UPDATE_POPUP_WINDOW_MS = 2 * 60 * 1000;
 const restrictionSettingKeys: RestrictionSettingKey[] = [
   'enableCpuAffinity',
   'enableProcessPriority',
@@ -111,6 +112,8 @@ function App() {
   const prevIoSamplesRef = useRef<IoSampleMap>(new Map());
   const prevTargetPidsRef = useRef<Set<number>>(new Set());
   const prevCleanPidsRef = useRef<Set<number>>(new Set());
+  const appStartedAtRef = useRef(Date.now());
+  const hasAutoPromptedUpdateRef = useRef(false);
 
   const gameProcesses = performance.map((process) => process.name.replace(/\.exe$/i, ''));
   const {
@@ -535,14 +538,27 @@ function App() {
   }, [autoMemoryCleanThreshold, memoryStatus, cleaning, addLog, performCleanup]);
 
   useEffect(() => {
-    if (!hasUpdate) return;
+    if (!hasUpdate || hasAutoPromptedUpdateRef.current) return;
+    hasAutoPromptedUpdateRef.current = true;
+
+    const withinStartupWindow = Date.now() - appStartedAtRef.current <= STARTUP_UPDATE_POPUP_WINDOW_MS;
+
+    // 仅在刚开机/刚启动的 2 分钟窗口期内主动唤醒主窗口提醒更新（无论当前是否已开游戏，
+    // 方便未开自启、开游戏后手动打开 FuckACE 的用户第一时间看到更新）；
+    // 超过 2 分钟进入日常后台运行后，定时轮询查到新版只亮顶部「更新」红点，绝不强弹抢焦点
+    if (!withinStartupWindow) {
+      if (latestVersion?.version) {
+        addLog(`检测到新版本 v${latestVersion.version}，已静默在顶部「更新」按钮提示`);
+      }
+      return;
+    }
+
     setShowUpdateDialog(true);
-    // 自启动时窗口收在托盘，用户看不到弹窗：把窗口提到前台
     const win = getCurrentWindow();
     void win.unminimize().catch(() => {});
     void win.show().catch(() => {});
     void win.setFocus().catch(() => {});
-  }, [hasUpdate]);
+  }, [addLog, hasUpdate, latestVersion]);
 
   // 托盘右键菜单的动作转发：菜单由 Rust 侧持有，这里执行与前端的同一套逻辑
   useEffect(() => {
